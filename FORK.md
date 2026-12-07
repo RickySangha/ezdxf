@@ -10,7 +10,9 @@ shrinks over time.
   ezdxf's own accelerators) through `.github/workflows/civil_wheels.yml`
   and attaches them, with their SHA-256 sums, to the tag's release. Nothing
   goes to PyPI; ezdxf's own deploy workflows are removed on this branch.
-- Changes are pure Python: no C code is added.
+- Changes are Python, or Cython beside ezdxf's own accelerators in
+  `ezdxf.acc` (built into the wheel, with ezdxf's Python code as the fallback
+  where the C extensions are off). Never hand-written C on CPython internals.
 
 ezdxf is © Manfred Moitzi and released under the MIT License (`LICENSE`),
 which this fork keeps.
