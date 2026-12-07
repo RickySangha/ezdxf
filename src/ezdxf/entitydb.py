@@ -8,6 +8,9 @@ from typing import (
     Iterator,
 )
 from contextlib import contextmanager
+from itertools import filterfalse
+from operator import itemgetter
+from ezdxf.acc import fastdb as _fastdb
 from ezdxf.tools.handle import HandleGenerator
 from ezdxf.lldxf.types import is_valid_handle
 from ezdxf.entities.dxfentity import DXFEntity
@@ -20,6 +23,8 @@ from ezdxf.entities.copy import default_copy
 
 if TYPE_CHECKING:
     from ezdxf.lldxf.tagwriter import AbstractTagWriter
+
+_first = itemgetter(0)
 
 DATABASE_EXCLUDE = {
     "SECTION",
@@ -134,16 +139,22 @@ class EntityDB:
 
     def keys(self) -> Iterable[str]:
         """Iterable of all handles, does filter destroyed entities."""
+        if _fastdb is not None:
+            return map(_first, filter(_fastdb.alive_item, self._database.items()))
         return (handle for handle, entity in self.items())
 
     def values(self) -> Iterable[DXFEntity]:
         """Iterable of all entities, does filter destroyed entities."""
+        if _fastdb is not None:
+            return filter(_fastdb.alive, self._database.values())
         return (entity for handle, entity in self.items())
 
     def items(self) -> Iterable[tuple[str, DXFEntity]]:
         """Iterable of all (handle, entities) pairs, does filter destroyed
         entities.
         """
+        if _fastdb is not None:
+            return filter(_fastdb.alive_item, self._database.items())
         return (
             (handle, entity)
             for handle, entity in self._database.items()
@@ -290,7 +301,12 @@ class EntityDB:
         """
         # Important: operate on underlying data structure:
         db = self._database
-        dead_handles = [handle for handle, entity in db.items() if not entity.is_alive]
+        if _fastdb is not None:
+            dead_handles = list(map(_first, filterfalse(_fastdb.alive_item, db.items())))
+        else:
+            dead_handles = [
+                handle for handle, entity in db.items() if not entity.is_alive
+            ]
         for handle in dead_handles:
             del db[handle]
 
@@ -341,6 +357,8 @@ class EntitySpace:
 
     def __iter__(self) -> Iterator[DXFEntity]:
         """Iterable of all entities, filters destroyed entities."""
+        if _fastdb is not None:
+            return filter(_fastdb.alive, self.entities)
         return (e for e in self.entities if e.is_alive)
 
     def __getitem__(self, index) -> DXFEntity:
@@ -389,7 +407,10 @@ class EntitySpace:
 
     def remove(self, entity: DXFEntity) -> None:
         """Remove `entity`."""
-        self.entities.remove(entity)
+        if _fastdb is not None:
+            _fastdb.list_remove(self.entities, entity)
+        else:
+            self.entities.remove(entity)
 
     def clear(self) -> None:
         """Remove all entities."""

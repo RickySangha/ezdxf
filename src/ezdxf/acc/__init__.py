@@ -37,3 +37,12 @@ if USE_C_EXT:
 
 # set actual state of C-extension usage
 options._use_c_ext = USE_C_EXT
+
+# the entity database's and the namespace's hot paths (civil fork), None where
+# the C extensions are not used
+fastdb = None
+if USE_C_EXT:
+    try:
+        from ezdxf.acc import fastdb
+    except ImportError:
+        fastdb = None

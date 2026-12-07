@@ -5,6 +5,7 @@ from typing import Any, Optional, Union, Iterable, TYPE_CHECKING, Set
 import logging
 import itertools
 from ezdxf import options
+from ezdxf.acc import fastdb as _fastdb
 from ezdxf.lldxf import const
 from ezdxf.lldxf.attributes import XType, DXFAttributes, DXFAttr
 from ezdxf.lldxf.types import cast_value, dxftag
@@ -398,6 +399,20 @@ class DXFNamespace:
             )
             return
         _export_group_codes(tagwriter, attrib, value)
+
+
+# hasattr, get and __setstate__ in C where the C extensions are used (civil fork):
+# the same answers, read from the namespace's own dictionary
+if _fastdb is not None:
+    _fastdb.setup_ns(
+        DXFNamespace,
+        DXFNamespace.__dict__["__setattr__"],
+        DXFNamespace.__dict__["hasattr"],
+        DXFNamespace.__dict__["get"],
+    )
+    DXFNamespace.hasattr = _fastdb.ns_hasattr  # type: ignore
+    DXFNamespace.get = _fastdb.ns_get  # type: ignore
+    DXFNamespace.__setstate__ = _fastdb.ns_setstate  # type: ignore
 
 
 def _export_group_codes(

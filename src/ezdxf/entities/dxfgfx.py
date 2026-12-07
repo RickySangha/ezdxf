@@ -6,6 +6,7 @@ from typing_extensions import Self, TypeGuard
 
 from ezdxf.entities import factory
 from ezdxf import options
+from ezdxf.acc import fastdb as _fastdb
 from ezdxf.lldxf import validator
 from ezdxf.lldxf.attributes import (
     DXFAttr,
@@ -652,6 +653,30 @@ class DXFGraphic(DXFEntity):
         # unsupported attributes:
         clone.dxf.discard("visualstyle_handle")
         clone.dxf.discard("plotstyle_handle")
+
+
+def _owner_fits(attribs) -> bool:
+    """Whether ``owner`` and ``paperspace`` are defined as DXFGraphic defines
+    them: what the C ``set_owner`` stores is then what
+    ``DXFNamespace.__setattr__`` would."""
+    o, p = attribs.get("owner"), attribs.get("paperspace")
+    return (
+        o is not None
+        and o.code == 330
+        and o.xtype is None
+        and o.validator is None
+        and p is not None
+        and p.code == 67
+        and p.xtype is None
+        and p.validator is validator.is_integer_bool
+    )
+
+
+# set_owner in C where the C extensions are used (civil fork): the owner handle
+# and paperspace flag stored as DXFNamespace.__setattr__ would store them
+if _fastdb is not None:
+    _fastdb.setup_owner(DXFGraphic.__dict__["set_owner"], _owner_fits)
+    DXFGraphic.set_owner = _fastdb.set_owner  # type: ignore
 
 
 @factory.register_entity

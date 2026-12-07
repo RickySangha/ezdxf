@@ -30,6 +30,7 @@ from typing_extensions import Self
 import logging
 import uuid
 from ezdxf import options
+from ezdxf.acc import fastdb as _fastdb
 from ezdxf.lldxf import const
 from ezdxf.lldxf.tags import Tags
 from ezdxf.lldxf.types import DXFTag
@@ -966,6 +967,12 @@ class DXFEntity:
             mapped_handles = [h for h in mapped_handles if h != "0"]
             if mapped_handles:
                 clone.set_reactors(mapped_handles)
+
+
+# the entity walks test DXFEntity.is_alive in C where the C extensions are used
+# (civil fork)
+if _fastdb is not None:
+    _fastdb.setup_alive(DXFEntity.__dict__["is_alive"])
 
 
 @factory.set_default_class
