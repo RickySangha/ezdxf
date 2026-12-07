@@ -108,3 +108,11 @@ def test_set_owner_goes_through_a_replaced_setattr(monkeypatch):
     monkeypatch.setattr(DXFNamespace, "__setattr__", spy)
     lines[0].set_owner("XYZ", 1)
     assert seen == ["owner", "paperspace"] and lines[0].dxf.owner == "XYZ"
+
+
+def test_the_python_methods_stay_reachable():
+    from ezdxf.entities import dxfgfx, dxfns
+
+    assert dxfns.python_methods["get"] is not fastdb.ns_get
+    assert dxfns.python_methods["get"].__qualname__ == "DXFNamespace.get"
+    assert dxfgfx.python_set_owner.__qualname__ == "DXFGraphic.set_owner"

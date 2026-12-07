@@ -402,7 +402,11 @@ class DXFNamespace:
 
 
 # hasattr, get and __setstate__ in C where the C extensions are used (civil fork):
-# the same answers, read from the namespace's own dictionary
+# the same answers, read from the namespace's own dictionary. The Python methods
+# stay reachable here, so a test can hold both to the same answers.
+python_methods = {
+    name: DXFNamespace.__dict__[name] for name in ("hasattr", "get", "__setstate__")
+}
 if _fastdb is not None:
     _fastdb.setup_ns(
         DXFNamespace,

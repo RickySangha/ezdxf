@@ -673,7 +673,9 @@ def _owner_fits(attribs) -> bool:
 
 
 # set_owner in C where the C extensions are used (civil fork): the owner handle
-# and paperspace flag stored as DXFNamespace.__setattr__ would store them
+# and paperspace flag stored as DXFNamespace.__setattr__ would store them. The
+# Python method stays reachable here, so a test can hold both to the same answers.
+python_set_owner = DXFGraphic.__dict__["set_owner"]
 if _fastdb is not None:
     _fastdb.setup_owner(DXFGraphic.__dict__["set_owner"], _owner_fits)
     DXFGraphic.set_owner = _fastdb.set_owner  # type: ignore
