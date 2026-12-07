@@ -39,10 +39,13 @@ if USE_C_EXT:
 options._use_c_ext = USE_C_EXT
 
 # the entity database's and the namespace's hot paths (civil fork), None where
-# the C extensions are not used
-fastdb = None
+# the C extensions are not used. Never set the name before the import: `from
+# ezdxf.acc import fastdb` returns an attribute already there and would skip the
+# submodule
 if USE_C_EXT:
     try:
         from ezdxf.acc import fastdb
     except ImportError:
         fastdb = None
+else:
+    fastdb = None
