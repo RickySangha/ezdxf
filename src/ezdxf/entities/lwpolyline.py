@@ -513,6 +513,14 @@ def format_point(point: Sequence[float], format: str = "xyseb") -> Sequence[floa
 
     """
     x, y, s, e, b = point
+    # the formats asked for most, answered directly: the general path below builds
+    # a locals() dict and a generator for every vertex
+    if format == "xy":
+        return x, y
+    if format == "xyseb":
+        return x, y, s, e, b
+    if format == "xyb":
+        return x, y, b
     v = (x, y)
     vars = locals()
     return tuple(vars[code] for code in format.lower() if code in FORMAT_CODES)
