@@ -12,6 +12,7 @@ from typing import (
 )
 import re
 import operator
+import functools
 from collections import abc
 
 from ezdxf.entities.dxfentity import DXFEntity
@@ -440,6 +441,15 @@ class EntityQuery(abc.Sequence):
 
 
 def entity_matcher(query: str) -> Callable[[DXFEntity], bool]:
+    # parsing a query string with pyparsing takes ~0.3 ms, and the same few strings
+    # are queried again and again (an audit queries every block); a matcher keeps no
+    # state between calls, so the one made first answers every later call
+    if type(query) is str:
+        return _cached_entity_matcher(query)
+    return _entity_matcher(query)
+
+
+def _entity_matcher(query: str) -> Callable[[DXFEntity], bool]:
     query_args = EntityQueryParser.parse_string(query, parse_all=True)
     entity_matcher_ = build_entity_name_matcher(query_args.EntityQuery)
     attrib_matcher = build_entity_attributes_matcher(
@@ -450,6 +460,9 @@ def entity_matcher(query: str) -> Callable[[DXFEntity], bool]:
         return entity_matcher_(entity) and attrib_matcher(entity)
 
     return matcher
+
+
+_cached_entity_matcher = functools.lru_cache(maxsize=1024)(_entity_matcher)
 
 
 def build_entity_name_matcher(
