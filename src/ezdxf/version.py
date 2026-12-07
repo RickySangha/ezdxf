@@ -25,4 +25,4 @@
 #   2. bug fix release: VERSION = "0.9.2"; version = (0, 9, 2, 'release')
 
 version = (1, 4, 5, "release")
-__version__ = "1.4.5+civil.2"
+__version__ = "1.4.5+civil.3"
