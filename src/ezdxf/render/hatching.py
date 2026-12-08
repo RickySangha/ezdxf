@@ -35,6 +35,13 @@ MIN_HATCH_LINE_DISTANCE = 1e-4  # ??? what's a good choice
 NONE_VEC2 = Vec2(math.nan, math.nan)
 KEY_NDIGITS = 4
 SORT_NDIGITS = 10
+# Pair a pattern line's boundary crossings in order along the line (civil fork).
+# Sorting them as points, x first and then y with x rounded to SORT_NDIGITS,
+# misorders the crossings of a vertical line: their x differ only by float
+# noise (about 1e-9 at drawing-size coordinates), so the rounded x decides the
+# order instead of y, and crossings are paired across gaps outside the fill.
+# False restores the point sort.
+SORT_ALONG_LINE = True
 
 
 class IntersectionType(enum.IntEnum):
@@ -554,7 +561,8 @@ def _hatch_geometry(
             return
         start = NONE_VEC2
         end = NONE_VEC2
-        for line in _line_segments(vertices, distance):
+        direction = baseline.direction if SORT_ALONG_LINE else None
+        for line in _line_segments(vertices, distance, direction):
             if start is NONE_VEC2:
                 start = line.start
                 end = line.end
@@ -570,10 +578,16 @@ def _hatch_geometry(
             yield Line(start, end, distance)
 
 
-def _line_segments(vertices: list[Intersection], distance: float) -> Iterator[Line]:
+def _line_segments(
+    vertices: list[Intersection], distance: float, direction: Optional[Vec2] = None
+) -> Iterator[Line]:
     if len(vertices) < 2:
         return
-    vertices.sort(key=lambda p: p.p0.round(SORT_NDIGITS))
+    if direction is not None:
+        along = direction.dot
+        vertices.sort(key=lambda p: along(p.p0))
+    else:
+        vertices.sort(key=lambda p: p.p0.round(SORT_NDIGITS))
     inside = False
     prev_point = NONE_VEC2
     for ip in vertices:
