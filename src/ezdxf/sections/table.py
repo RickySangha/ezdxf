@@ -15,6 +15,7 @@ from typing import (
 from collections import OrderedDict
 import logging
 
+from ezdxf import fidelity as _fidelity
 from ezdxf.audit import Auditor, AuditError
 from ezdxf.lldxf import const, validator
 from ezdxf.entities.table import TableHead
@@ -266,6 +267,19 @@ class Table(Generic[T]):
     def export_dxf(self, tagwriter: AbstractTagWriter) -> None:
         """Export DXF representation. (internal API)"""
 
+        unused = _fidelity.unused_layers
+        if unused and self is _fidelity.doc.layers:  # type: ignore[union-attr]
+            # civil fork: saved as read, without the layers ezdxf added on load
+            # that nothing uses
+            self.update_owner_handles()
+            self._head.dxf.owner = "0"
+            entries = [e for e in self.entries.values() if e.dxf.handle not in unused]
+            self._head.dxf.count = len(entries)
+            self._head.export_dxf(tagwriter)
+            for entry in entries:
+                entry.export_dxf(tagwriter)
+            tagwriter.write_tag2(0, "ENDTAB")
+            return
         self.update_owner_handles()
         # The table head itself has no owner and is therefore always '0':
         self._head.dxf.owner = "0"

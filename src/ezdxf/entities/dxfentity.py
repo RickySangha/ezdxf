@@ -29,6 +29,7 @@ from typing_extensions import Self
 
 import logging
 import uuid
+from ezdxf import fidelity as _fidelity
 from ezdxf import options
 from ezdxf.acc import fastdb as _fastdb
 from ezdxf.lldxf import const
@@ -1064,6 +1065,16 @@ class DXFTagStorage(DXFEntity):
 
     def store_embedded_objects(self, tags: ExtendedTags) -> None:
         self.embedded_objects = tags.embedded_objects
+
+    def export_dxf(self, tagwriter: AbstractTagWriter) -> None:
+        # civil fork: saved as read, a record of the source file (an
+        # annotative scale copy) is written with the file's own spelling of
+        # its numbers while it holds the values ezdxf writes
+        if _fidelity.spelled and _fidelity.export_as_spelled(
+            self, tagwriter, super().export_dxf
+        ):
+            return
+        super().export_dxf(tagwriter)
 
     def export_entity(self, tagwriter: AbstractTagWriter) -> None:
         """Write subclass tags as they are."""

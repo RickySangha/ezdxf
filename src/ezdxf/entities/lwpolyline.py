@@ -32,7 +32,9 @@ from ezdxf.lldxf.const import (
     DXFStructureError,
 )
 from ezdxf.lldxf.tags import Tags
-from ezdxf.lldxf.types import DXFTag, DXFVertex
+from ezdxf.lldxf.types import DXFTag, DXFVertex, TAG_STRING_FORMAT
+from ezdxf.lldxf.tagwriter import TagWriter
+from ezdxf import fidelity as _fidelity
 from ezdxf.lldxf.packedtags import VertexArray
 from ezdxf.render.polyline import virtual_lwpolyline_entities
 from ezdxf.explode import explode_entity
@@ -48,6 +50,12 @@ if TYPE_CHECKING:
     from ezdxf.layouts import BaseLayout
 
 __all__ = ["LWPolyline", "FORMAT_CODES"]
+
+#: An optional accelerator of the plain text writer's vertex tags (civil
+#: fork): a callable ``(points, vertex_code, start_width_code, end_width_code,
+#: bulge_code, ids)`` returning exactly the text :meth:`LWPolyline._vertex_tags`
+#: makes; ``ids`` maps a vertex index to its 91 identifier, or is None.
+VERTEX_TAGS = None
 
 LWPointType: TypeAlias = Tuple[float, float, float, float, float]
 
@@ -134,6 +142,16 @@ class LWPolyline(DXFGraphic):
 
     def load_vertices(self, tags: Tags) -> Tags:
         self.lwpoints, unprocessed_tags = LWPolylinePoints.from_tags(tags)
+        if _fidelity.AS_READ and any(tag.code == 91 for tag in unprocessed_tags):
+            # civil fork: the vertex identifiers, kept to be saved as read
+            ids, index = {}, -1
+            for tag in tags:
+                if tag.code == 10:
+                    index += 1
+                elif tag.code == 91 and index >= 0:
+                    ids[index] = tag.value
+            if ids:
+                setattr(self, _fidelity.VERTEX_IDS, (len(self.lwpoints), ids))
         return unprocessed_tags
 
     def preprocess_export(self, tagwriter: AbstractTagWriter) -> bool:
@@ -149,8 +167,53 @@ class LWPolyline(DXFGraphic):
             tagwriter,
             ["count", "flags", "const_width", "elevation", "thickness"],
         )
-        tagwriter.write_tags(Tags(self.lwpoints.dxftags()))
+        if type(tagwriter) is TagWriter:
+            # civil fork: the vertices formatted in one go
+            tagwriter.write_str(self._vertex_tags())
+        else:
+            tagwriter.write_tags(Tags(self.lwpoints.dxftags()))
         self.dxf.export_dxf_attribs(tagwriter, "extrusion")
+
+    def _vertex_tags(self) -> str:
+        """The vertex tags as text: LWPolylinePoints.dxftags formatted by the
+        plain text writer (the points are C doubles already), with the vertex
+        identifiers read after each one's 10/20, as AutoCAD writes them, while
+        the polyline is saved as read with the vertex count it was read with.
+        (civil fork)"""
+        points = self.lwpoints
+        vc, swc, ewc, bc = (points.VERTEX_CODE, points.START_WIDTH_CODE,
+                            points.END_WIDTH_CODE, points.BULGE_CODE)
+        ids = self.__dict__.get(_fidelity.VERTEX_IDS)
+        if ids is not None and _fidelity.is_as_read(self) and ids[0] == len(points):
+            ids = ids[1]
+        else:
+            ids = None
+        if VERTEX_TAGS is not None:
+            return VERTEX_TAGS(points, vc, swc, ewc, bc, ids)
+        parts: list[str] = []
+        add = parts.append
+        fmt = TAG_STRING_FORMAT
+        if ids is not None:
+            for index, (x, y, start_width, end_width, bulge) in enumerate(points):
+                add(fmt % (vc, x))
+                add(fmt % (vc + 10, y))
+                if index in ids:
+                    add(fmt % (91, ids[index]))
+                if start_width or end_width:
+                    add(fmt % (swc, start_width))
+                    add(fmt % (ewc, end_width))
+                if bulge:
+                    add(fmt % (bc, bulge))
+            return "".join(parts)
+        for x, y, start_width, end_width, bulge in points:
+            add(fmt % (vc, x))
+            add(fmt % (vc + 10, y))
+            if start_width or end_width:
+                add(fmt % (swc, start_width))
+                add(fmt % (ewc, end_width))
+            if bulge:
+                add(fmt % (bc, bulge))
+        return "".join(parts)
 
     @property
     def closed(self) -> bool:

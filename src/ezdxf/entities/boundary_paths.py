@@ -6,6 +6,7 @@ import abc
 import enum
 import math
 
+from ezdxf import fidelity as _fidelity
 from ezdxf.lldxf import const
 from ezdxf.lldxf.tags import Tags, group_tags
 from ezdxf.math import (
@@ -1072,6 +1073,8 @@ class ArcEdge(AbstractEdge):
         else:
             edge.start_angle = 360.0 - end
             edge.end_angle = 360.0 - start
+        if _fidelity.AS_READ:
+            _keep_angles(edge, tags)  # civil fork
         return edge
 
     def export_dxf(self, tagwriter: AbstractTagWriter) -> None:
@@ -1085,6 +1088,8 @@ class ArcEdge(AbstractEdge):
             # for explanation
             start = 360.0 - self.end_angle
             end = 360.0 - self.start_angle
+            if _fidelity.doc is not None:
+                start, end = _kept_angles(self, start, end)  # civil fork
         tagwriter.write_tag2(10, float(x))
         tagwriter.write_tag2(20, float(y))
         tagwriter.write_tag2(40, self.radius)
@@ -1210,7 +1215,8 @@ class EllipseEdge(AbstractEdge):
             # preserves the required orientation of the ellipse:
             edge.start_angle = 360.0 - end
             edge.end_angle = 360.0 - start
-
+        if _fidelity.AS_READ:
+            _keep_angles(edge, tags)  # civil fork
         return edge
 
     def export_dxf(self, tagwriter: AbstractTagWriter) -> None:
@@ -1230,6 +1236,8 @@ class EllipseEdge(AbstractEdge):
             # for explanation
             start = 360.0 - self.end_angle
             end = 360.0 - self.start_angle
+            if _fidelity.doc is not None:
+                start, end = _kept_angles(self, start, end)  # civil fork
 
         tagwriter.write_tag2(50, start)
         tagwriter.write_tag2(51, end)
@@ -1441,3 +1449,31 @@ class SplineEdge(AbstractEdge):
 
 
 EDGE_CLASSES = [None, LineEdge, ArcEdge, EllipseEdge, SplineEdge]
+
+
+# civil fork: clockwise arc and ellipse edges saved as read (ezdxf.fidelity).
+# Their angles are turned into counter-clockwise ones on load (360 - angle)
+# and back on export, which moves them in the last digits.
+
+
+def _keep_angles(edge: Union[ArcEdge, EllipseEdge], tags: Tags) -> None:
+    """A clockwise edge's 50/51 as read."""
+    if edge.ccw:
+        return
+    start = end = None
+    for code, value in tags:
+        if code == 50:
+            start = value
+        elif code == 51:
+            end = value
+    if start is not None and end is not None:
+        setattr(edge, _fidelity.ANGLES, ((edge.start_angle, edge.end_angle), (start, end)))
+
+
+def _kept_angles(edge: Union[ArcEdge, EllipseEdge], start: float, end: float) -> tuple:
+    """The 50/51 as read while the edge has the angles it was read with, else
+    `start` and `end`."""
+    kept = edge.__dict__.get(_fidelity.ANGLES)
+    if kept is None or kept[0] != (edge.start_angle, edge.end_angle):
+        return start, end
+    return kept[1]

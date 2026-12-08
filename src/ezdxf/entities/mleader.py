@@ -8,6 +8,7 @@ import logging
 import math
 from collections import namedtuple
 
+from ezdxf import fidelity as _fidelity
 from ezdxf.lldxf import const
 from ezdxf.lldxf.types import cast_value
 from ezdxf.lldxf.attributes import (
@@ -267,6 +268,16 @@ class MultiLeader(DXFGraphic):
         self.context = MLeaderContext()
         self.arrow_heads: list[ArrowHeadData] = []
         self.block_attribs: list[AttribData] = []
+
+    def export_dxf(self, tagwriter: AbstractTagWriter) -> None:
+        # civil fork: saved as read, a MULTILEADER of the source file is
+        # written with the file's own spelling of its numbers while it holds
+        # the values ezdxf writes
+        if _fidelity.spelled and _fidelity.export_as_spelled(
+            self, tagwriter, super().export_dxf
+        ):
+            return
+        super().export_dxf(tagwriter)
 
     @property
     def has_mtext_content(self) -> bool:
@@ -1222,9 +1233,39 @@ class LeaderLine:
                 line.color = value
         if breaks:
             line.breaks = breaks
+        if _fidelity.AS_READ:
+            # civil fork: the line as read, kept to be saved as read
+            setattr(line, _fidelity.LINE, (line._state(), tuple(tags[1:])))
         return line
 
+    def _state(self) -> tuple:
+        return tuple(self.vertices), tuple(self.breaks), self.index, self.color
+
+    def _export_as_read(self, tagwriter: AbstractTagWriter) -> bool:
+        """The tags read, while the line has the shape it was read with; a
+        vertex moved in place is written over its own tag, so the line does
+        not gain a 92 colour. Returns False when nothing was written.
+        (civil fork)"""
+        kept = self.__dict__.get(_fidelity.LINE)
+        if kept is None:
+            return False
+        state = self._state()
+        if kept[0][1:] != state[1:] or len(kept[0][0]) != len(state[0]):
+            return False
+        tagwriter.write_tag2(START_LEADER_LINE, LEADER_LINE_STR)
+        moved = kept[0][0] != state[0]
+        vertices = iter(self.vertices)
+        for tag in kept[1]:
+            if moved and tag.code == 10:
+                tagwriter.write_vertex(10, next(vertices))
+            else:
+                tagwriter.write_tag(tag)
+        tagwriter.write_tag2(END_LEADER_LINE, "}")
+        return True
+
     def export_dxf(self, tagwriter: AbstractTagWriter) -> None:
+        if _fidelity.doc is not None and self._export_as_read(tagwriter):
+            return
         write_tag2 = tagwriter.write_tag2
         write_vertex = tagwriter.write_vertex
 

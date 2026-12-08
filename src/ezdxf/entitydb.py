@@ -26,6 +26,13 @@ if TYPE_CHECKING:
 
 _first = itemgetter(0)
 
+#: An optional entity exporter (civil fork): a callable taking an iterator of
+#: the entities of an entity space and the tag writer, called by
+#: :meth:`EntitySpace.export_dxf` in place of its own loop. It must write each
+#: entity as ``entity.export_dxf(tagwriter)`` writes it, e.g. from a cache of
+#: exported text. Default None: ezdxf's own loop.
+EXPORT_ENTITIES = None
+
 DATABASE_EXCLUDE = {
     "SECTION",
     "ENDSEC",
@@ -402,6 +409,9 @@ class EntitySpace:
 
         (internal API)
         """
+        if EXPORT_ENTITIES is not None:
+            EXPORT_ENTITIES(iter(self), tagwriter)
+            return
         for entity in iter(self):
             entity.export_dxf(tagwriter)
 

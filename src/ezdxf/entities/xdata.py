@@ -118,8 +118,12 @@ class XData:
             del self.data[appid]
 
     def export_dxf(self, tagwriter: AbstractTagWriter) -> None:
+        if not self.data:
+            return
+        # civil fork: the option is read once, not once per application
+        filtering = options.filter_invalid_xdata_group_codes
         for appid, tags in self.data.items():
-            if options.filter_invalid_xdata_group_codes:
+            if filtering:
                 tags = Tags(filter_invalid_xdata_group_codes(tags))
             tagwriter.write_tags(tags)
 

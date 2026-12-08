@@ -17,6 +17,13 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("ezdxf")
 
+#: An optional binding hook (civil fork): a callable taking ``(sections, doc,
+#: bind)``, called by the loading drawing in place of
+#: ``bind(sections, doc)`` (:func:`load_and_bind_dxf_content`), the stage that
+#: turns the loaded records into entities bound to the drawing. It may wrap
+#: ``bind`` or stand in for it. Default None: ezdxf binds as usual.
+BIND_HOOK = None
+
 
 def load_dxf_structure(
     tagger: Iterable[DXFTag], ignore_missing_eof: bool = False

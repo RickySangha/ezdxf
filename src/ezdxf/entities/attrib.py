@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Optional
 from typing_extensions import Self
 import copy
 
+from ezdxf import fidelity as _fidelity
 from ezdxf.audit import Auditor, AuditError
 from ezdxf.lldxf import validator
 from ezdxf.math import NULLVEC, Vec3, Z_AXIS, OCS, Matrix44
@@ -238,6 +239,15 @@ class BaseAttrib(Text):
             self._embedded_mtext = mtext
 
     def export_dxf_r2018_features(self, tagwriter: AbstractTagWriter) -> None:
+        if (
+            _fidelity.is_as_read(self)
+            and not self.dxf.hasattr("attribute_type")
+            and not self._xrecord
+            and not self._embedded_mtext
+        ):
+            # civil fork: saved as read, an attribute read without these tags
+            # gets none (AutoCAD writes them only for an attribute that has them)
+            return
         tagwriter.write_tag2(71, self.dxf.attribute_type)
         tagwriter.write_tag2(72, 0)  # unknown tag
         if self.dxf.hasattr("align_point"):

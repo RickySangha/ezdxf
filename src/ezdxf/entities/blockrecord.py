@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Optional
 from typing_extensions import Self
 import logging
 
+from ezdxf import fidelity as _fidelity
 from ezdxf.lldxf import validator
 from ezdxf.lldxf.attributes import (
     DXFAttr,
@@ -133,7 +134,34 @@ class BlockRecord(DXFEntity):
         dxf = super().load_dxf_attribs(processor)
         if processor:
             processor.simple_dxfattribs_loader(dxf, acdb_blockrec_group_codes)  # type: ignore
+            if _fidelity.AS_READ:
+                self._keep_as_read(processor)
         return dxf
+
+    def _keep_as_read(self, processor: SubclassProcessor) -> None:
+        """The preview icon (310) and the BLKREFS list the loader skips, kept
+        to be saved as read. (civil fork)"""
+        tags = processor.subclass_by_index(2)
+        if tags is None or len(tags) <= 3:  # past 100, 2, 340
+            return
+        preview: list = []
+        refs: list = []
+        in_refs = False
+        for tag in tags:
+            code = tag.code
+            if code == 310:
+                value = tag.value
+                preview.append(
+                    value.hex().upper() if isinstance(value, (bytes, bytearray)) else value
+                )
+            elif code == 102:
+                in_refs = tag.value == "{BLKREFS"
+            elif code == 331 and in_refs:
+                refs.append(tag.value)
+        if preview:
+            setattr(self, _fidelity.PREVIEW, tuple(preview))
+        if refs:
+            setattr(self, _fidelity.BLKREFS, tuple(refs))
 
     def export_entity(self, tagwriter: AbstractTagWriter) -> None:
         super().export_entity(tagwriter)
@@ -142,16 +170,40 @@ class BlockRecord(DXFEntity):
         tagwriter.write_tag2(SUBCLASS_MARKER, acdb_symbol_table_record.name)
         tagwriter.write_tag2(SUBCLASS_MARKER, acdb_blockrec.name)
 
-        self.dxf.export_dxf_attribs(
-            tagwriter,
-            [
-                "name",
-                "layout",
-                "units",
-                "explode",
-                "scale",
-            ],
-        )
+        preview = refs = None
+        if _fidelity.is_as_read(self):
+            # civil fork: saved as read, the preview icon while the block holds
+            # the entities it was read with, and the BLKREFS list in its order
+            # while it lists the block's INSERTs (AutoCAD rebuilds both)
+            preview = getattr(self, _fidelity.PREVIEW, None)
+            refs = getattr(self, _fidelity.BLKREFS, None)
+            if preview is not None and getattr(self, _fidelity.PREVIEW_OF, None) != tuple(
+                e.dxf.handle for e in self.entity_space
+            ):
+                preview = None
+            if refs is not None and set(refs) != _fidelity.inserts_of(self.dxf.name):
+                refs = None
+        if preview is None and refs is None:
+            self.dxf.export_dxf_attribs(
+                tagwriter,
+                [
+                    "name",
+                    "layout",
+                    "units",
+                    "explode",
+                    "scale",
+                ],
+            )
+            return
+        self.dxf.export_dxf_attribs(tagwriter, ["name", "layout"])
+        for chunk in preview or ():
+            tagwriter.write_tag2(310, chunk)
+        if refs is not None:
+            tagwriter.write_tag2(102, "{BLKREFS")
+            for handle in refs:
+                tagwriter.write_tag2(331, handle)
+            tagwriter.write_tag2(102, "}")
+        self.dxf.export_dxf_attribs(tagwriter, ["units", "explode", "scale"])
 
     def export_block_definition(self, tagwriter: AbstractTagWriter) -> None:
         """Exports the BLOCK entity, followed by all content entities and finally the

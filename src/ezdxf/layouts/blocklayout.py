@@ -1,6 +1,7 @@
 # Copyright (c) 2019-2021, Manfred Moitzi
 # License: MIT License
 from typing import Iterable, Optional
+from ezdxf import fidelity as _fidelity
 from ezdxf.math import Vec3, UVec
 from ezdxf.lldxf import const
 from .base import BaseLayout
@@ -128,5 +129,9 @@ class BlockLayout(BaseLayout):
         return any(not attdef.is_const for attdef in self.attdefs())
 
     def update_block_flags(self):
+        if _fidelity.saving(self.doc) and self.block_record.is_any_layout:
+            # civil fork: saved as read, a layout block keeps its flags
+            # (AutoCAD never marks one as having attribute definitions)
+            return
         state = self.has_non_const_attdef()
         self.block.set_flag_state(const.BLK_NON_CONSTANT_ATTRIBUTES, state)

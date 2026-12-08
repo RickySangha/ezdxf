@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Iterator, Iterable, Union, cast, Optional
 from collections import Counter, OrderedDict
 import logging
 
+from ezdxf import fidelity as _fidelity
 from ezdxf.lldxf.const import DXFStructureError, DXF2004, DXF2000, DXFKeyError
 from ezdxf.entities.dxfclass import DXFClass
 from ezdxf.entities.dxfentity import DXFEntity, DXFTagStorage
@@ -264,6 +265,21 @@ class ClassesSection:
 
     def add_required_classes(self, dxfversion: str) -> None:
         """Add all required CLASS definitions for the specified DXF version."""
+        if _fidelity.saving(self.doc):
+            # civil fork: saved as read, a class added here is kept only when
+            # the drawing holds an object of it
+            before = set(self.classes)
+            self._add_required_classes(dxfversion)
+            added = [key for key in self.classes if key not in before]
+            if added:
+                in_use = self.doc.entitydb.dxf_types_in_use()  # type: ignore[union-attr]
+                for key in added:
+                    if key[0] not in in_use:
+                        del self.classes[key]
+            return
+        self._add_required_classes(dxfversion)
+
+    def _add_required_classes(self, dxfversion: str) -> None:
         names = REQUIRED_CLASSES.get(dxfversion, REQ_R2004)
         for name in names:
             self.add_class(name)

@@ -23,6 +23,7 @@ import pathlib
 from datetime import datetime, timezone
 from itertools import chain
 
+from ezdxf import fidelity as _fidelity
 import ezdxf
 from ezdxf.audit import Auditor
 from ezdxf.entities.dxfgroups import GroupCollection
@@ -250,6 +251,19 @@ class Drawing:
             self.styles.new("Standard")
 
     def _create_required_layers(self):
+        if _fidelity.AS_READ:
+            # civil fork: remember the layers added here, to be saved as read
+            before = {layer.dxf.handle for layer in self.layers}
+            self._add_required_layers()
+            added = tuple(
+                layer.dxf.handle for layer in self.layers if layer.dxf.handle not in before
+            )
+            if added:
+                setattr(self, _fidelity.REQUIRED_LAYERS, added)
+            return
+        self._add_required_layers()
+
+    def _add_required_layers(self):
         layers = self.layers
         if "0" not in layers:
             layers.new("0")
@@ -404,7 +418,11 @@ class Drawing:
         self.entitydb.handles.reset(_validate_handle_seed(seed))
 
         # Store all necessary DXF entities in the entity database:
-        loader.load_and_bind_dxf_content(sections, self)
+        bind_hook = loader.BIND_HOOK
+        if bind_hook is None:
+            loader.load_and_bind_dxf_content(sections, self)
+        else:  # civil fork
+            bind_hook(sections, self, loader.load_and_bind_dxf_content)
 
         # End of 1. loading stage, all entities of the DXF file are
         # stored in the entity database.
@@ -672,6 +690,8 @@ class Drawing:
         self.header["$PEXTMAX"] = active_layout.dxf.extmax
 
     def update_limits(self):
+        if _fidelity.saving(self):
+            return  # civil fork: saved as read, the header limits are kept
         msp = self.modelspace()
         self.header["$LIMMIN"] = msp.dxf.limmin
         self.header["$LIMMAX"] = msp.dxf.limmax
@@ -710,6 +730,10 @@ class Drawing:
             self.reset_version_guid()
         self.header["$HANDSEED"] = str(self.entitydb.handles)  # next handle
         self.header["$DWGCODEPAGE"] = tocodepage(self.encoding)
+        if _fidelity.saving(self):
+            # civil fork: saved as read, the handle seed as read (or one past
+            # the highest handle written, when that is larger)
+            self.header["$HANDSEED"] = _fidelity.handle_seed(self)
 
     def ezdxf_metadata(self) -> MetaData:
         """Returns the *ezdxf* :class:`ezdxf.document.MetaData` object, which
@@ -724,6 +748,8 @@ class Drawing:
         ezdxf_meta[CREATED_BY_EZDXF] = ezdxf_marker_string()
 
     def _update_ezdxf_metadata(self):
+        if _fidelity.saving(self):
+            return  # civil fork: saved as read, no ezdxf stamp is added
         ezdxf_meta = self.ezdxf_metadata()
         ezdxf_meta[WRITTEN_BY_EZDXF] = ezdxf_marker_string()
 
@@ -732,6 +758,8 @@ class Drawing:
             self.appids.new(name, {"flags": flags})
 
     def _create_appids(self):
+        if _fidelity.saving(self):
+            return  # civil fork: saved as read, no ezdxf APPIDs are added
         self._create_appid_if_not_exist("HATCHBACKGROUNDCOLOR", 0)
         self._create_appid_if_not_exist("EZDXF", 0)
 

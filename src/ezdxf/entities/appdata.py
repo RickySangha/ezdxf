@@ -2,6 +2,7 @@
 # License: MIT License
 from __future__ import annotations
 from typing import TYPE_CHECKING, Iterable, Sequence, Optional, Iterator
+from ezdxf import fidelity as _fidelity
 from ezdxf.lldxf.types import dxftag, uniform_appid
 from ezdxf.lldxf.tags import Tags
 from ezdxf.lldxf.const import DXFKeyError, DXFStructureError
@@ -124,6 +125,12 @@ class Reactors:
 
         if len(tags) < 2:  # no reactors are valid
             raise DXFStructureError("ACAD_REACTORS error")
+        if _fidelity.AS_READ:
+            # civil fork: the order read, kept to be saved as read
+            handles = [tag.value for tag in tags[1:-1]]
+            reactors = cls(handles)
+            setattr(reactors, _fidelity.ORDER, tuple(handles))
+            return reactors
         return cls((handle.value for handle in tags[1:-1]))
 
     def get(self) -> list[str]:
@@ -144,6 +151,15 @@ class Reactors:
 
     def export_dxf(self, tagwriter: AbstractTagWriter) -> None:
         tagwriter.write_tag2(APP_DATA_MARKER, ACAD_REACTORS)
+        if _fidelity.doc is not None:
+            # civil fork: saved as read, in the order read while it holds the
+            # same handles
+            order = self.__dict__.get(_fidelity.ORDER)
+            if order is not None and set(order) == self.reactors:
+                for handle in order:
+                    tagwriter.write_tag2(REACTOR_HANDLE_CODE, handle)
+                tagwriter.write_tag2(APP_DATA_MARKER, "}")
+                return
         for handle in self.get():
             tagwriter.write_tag2(REACTOR_HANDLE_CODE, handle)
         tagwriter.write_tag2(APP_DATA_MARKER, "}")

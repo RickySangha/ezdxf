@@ -4,12 +4,16 @@ from __future__ import annotations
 from typing import Any, Optional, Union, Iterable, TYPE_CHECKING, Set
 import logging
 import itertools
+from array import array
 from ezdxf import options
+from ezdxf import fidelity as _fidelity
 from ezdxf.acc import fastdb as _fastdb
 from ezdxf.lldxf import const
 from ezdxf.lldxf.attributes import XType, DXFAttributes, DXFAttr
 from ezdxf.lldxf.types import cast_value, dxftag
+from ezdxf.lldxf.types import BINARY_DATA, POINT_CODES, TAG_STRING_FORMAT, TYPE_TABLE
 from ezdxf.lldxf.tags import Tags
+from ezdxf.lldxf.tagwriter import TagWriter
 
 if TYPE_CHECKING:
     from ezdxf.lldxf.extendedtags import ExtendedTags
@@ -328,10 +332,21 @@ class DXFNamespace:
 
         """
         if isinstance(attribs, str):
-            self._export_dxf_attribute_optional(tagwriter, attribs)
-        else:
+            attribs = (attribs,)
+        # civil fork: the plain text writer takes a planned loop (the same
+        # lookups in the same order, the same tags), and an entity of a drawing
+        # saved as read (ezdxf.fidelity) writes its attributes as read
+        if type(tagwriter) is TagWriter:
+            attribs = tuple(attribs)
+            plan = _plan(self.dxfattribs, attribs)
+            if plan is not None:
+                return _export_planned(self, tagwriter, plan)
+        loaded = _fidelity.loaded
+        if loaded is None or self.__dict__.get("handle") not in loaded:
             for name in attribs:
                 self._export_dxf_attribute_optional(tagwriter, name)
+            return
+        _export_as_read(self, tagwriter, attribs)
 
     def _export_dxf_attribute_optional(
         self, tagwriter: AbstractTagWriter, name: str
@@ -442,6 +457,158 @@ def _export_group_codes(
         assert "\r" not in value, "line break '\\r' not allowed"
     tag = dxftag(attrib.code, value)
     tagwriter.write_tag(tag)
+
+
+# civil fork: DXFNamespace.export_dxf_attribs for the plain text writer, with
+# the per-attribute calls (_export_dxf_attribute_optional, get,
+# _export_group_codes, dxftag + write_tag) done in one loop, and the attribute
+# rule of a drawing saved as read (ezdxf.fidelity).
+
+#: An optional accelerator of the planned loop (civil fork): a callable taking
+#: ``(namespace, values, plan, write, force_optional, dxfversion, as_read,
+#: strict, check_line_breaks, export_group_codes, tagwriter, point_tags)``
+#: that writes exactly what :func:`_export_planned`'s Python loop writes, its
+#: text passed to ``write`` (the writer's stream ``write``). ``plan`` is a list
+#: of the 12-tuples :func:`_plan` makes; ``point_tags(code, value)`` returns a
+#: point attribute's tags. Unused while ezdxf's logger is enabled for DEBUG.
+PLANNED_EXPORT = None
+
+_DEBUG = logging.DEBUG
+#: (attribute definitions, names) -> the fields the export reads per name
+_PLANS: dict[tuple, tuple] = {}
+
+
+def _plan(defs: DXFAttributes, names: tuple) -> Optional[list]:
+    """Each named attribute's export fields, looked up once per entity type and
+    call site instead of once per entity; ``None`` when a name is not an
+    attribute, so the plain loop raises at it, after what precedes it."""
+    hit = _PLANS.get((id(defs), names))
+    if hit is not None and hit[0] is defs:
+        return hit[1]
+    lookup = getattr(defs, "_attribs", defs).get
+    plan = []
+    for name in names:
+        attrib = lookup(name)
+        if attrib is None:
+            return None
+        code = attrib.code
+        plan.append((name, attrib, attrib.optional, attrib.default,
+                     attrib.xtype == XType.callback, code, code in BINARY_DATA,
+                     attrib.dxfversion, attrib.xtype == XType.point2d,
+                     code in POINT_CODES, TYPE_TABLE.get(code, str),
+                     attrib.xtype != XType.callback and name not in _fidelity.SET_ON_LOAD))
+    _PLANS[(id(defs), names)] = (defs, plan)  # defs kept: its id stays its own
+    return plan
+
+
+def _point_tags(code: int, value) -> str:
+    """A point attribute's tags: the components as C doubles, one tag each."""
+    return "".join(TAG_STRING_FORMAT % (c, v) for c, v in
+                   zip((code, code + 10, code + 20), array("d", value)))
+
+
+def _export_planned(ns: DXFNamespace, tagwriter: TagWriter, plan: list) -> None:
+    values = ns.__dict__
+    debug = logger.isEnabledFor(_DEBUG)
+    write = tagwriter.write_str
+    force_optional = tagwriter.force_optional
+    version = tagwriter.dxfversion
+    loaded = _fidelity.loaded
+    as_read = loaded is not None and values.get("handle") in loaded
+    strict = as_read and ns.dxftype in _fidelity.STRICT_TYPES
+    accelerated = PLANNED_EXPORT
+    if accelerated is not None and not debug:
+        return accelerated(
+            ns, values, plan, tagwriter._stream.write, force_optional, version,
+            as_read, strict, __debug__, _export_group_codes, tagwriter, _point_tags)
+    for (name, attrib, optional, default, callback, code, binary, since,
+         point2d, point, cast, kept) in plan:
+        if as_read and kept:
+            # read from the file: a set value is written as it is
+            value = values.get(name)
+            if value is None:
+                if strict or optional or default is None:
+                    continue
+                value = default
+        else:
+            if name in values:
+                value = values[name]
+            elif callback:
+                value = attrib.get_callback_value(ns._entity)
+            else:
+                value = None
+            if value is None and not optional:
+                value = default
+            if value is None:
+                if debug:
+                    logger.debug(
+                        f"DXF attribute '{name}' not written because its a None value."
+                    )
+                continue
+            if optional and not force_optional and default is not None and default == value:
+                continue
+        if binary:
+            _export_group_codes(tagwriter, attrib, value)
+            continue
+        if version < since:
+            continue
+        if point2d and len(value) > 2:
+            try:  # Vec3, Vec2
+                value = (value.x, value.y)
+            except AttributeError:
+                value = value[:2]
+        if isinstance(value, str):
+            assert "\n" not in value, "line break '\\n' not allowed"
+            assert "\r" not in value, "line break '\\r' not allowed"
+        if point:
+            write(_point_tags(code, value))
+        else:
+            write(TAG_STRING_FORMAT % (code, cast(value)))
+
+
+def _export_as_read(ns: DXFNamespace, tagwriter: AbstractTagWriter, attribs) -> None:
+    """The attributes of an entity saved as read, for any tag writer: a set
+    value is written as it is, even when it equals ezdxf's default."""
+    values = ns.__dict__
+    lookup = getattr(ns.dxfattribs, "_attribs", ns.dxfattribs).get
+    strict = ns.dxftype in _fidelity.STRICT_TYPES
+    set_on_load = _fidelity.SET_ON_LOAD
+    for name in attribs:
+        attrib = lookup(name)
+        if attrib is None:
+            raise const.DXFAttributeError(
+                ERR_INVALID_DXF_ATTRIB.format(name, ns.dxftype)
+            )
+        optional = attrib.optional
+        default = attrib.default
+        if attrib.xtype != XType.callback and name not in set_on_load:
+            value = values.get(name)
+            if value is None:
+                if strict or optional or default is None:
+                    continue
+                value = default
+        else:
+            if name in values:
+                value = values[name]
+            elif attrib.xtype == XType.callback:
+                value = attrib.get_callback_value(ns._entity)
+            else:
+                value = None
+            if value is None and not optional:
+                value = default
+            if value is None:
+                logger.debug(
+                    f"DXF attribute '{name}' not written because its a None value."
+                )
+                continue
+            if (
+                optional
+                and (not tagwriter.force_optional)
+                and default is not None
+                and default == value
+            ):
+                continue
+        _export_group_codes(tagwriter, attrib, value)
 
 
 BASE_CLASS_CODES = {0, 5, 102, 330}

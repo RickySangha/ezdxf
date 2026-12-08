@@ -2,6 +2,7 @@
 # License: MIT License
 from __future__ import annotations
 from typing import TYPE_CHECKING, Optional
+from ezdxf import fidelity as _fidelity
 from ezdxf.lldxf.attributes import DXFAttr, DXFAttributes, DefSubclass
 from ezdxf.lldxf import const
 from .dxfentity import SubclassProcessor, DXFEntity
@@ -48,6 +49,12 @@ class TableHead(DXFEntity):
             dxf.name = processor.base_class.get_first_value(2)
             # Stored max table count is not required:
             dxf.count = 0
+            if _fidelity.AS_READ:
+                # civil fork: the DIMSTYLE table's own tags (71, 340),
+                # kept to be saved as read
+                tags = processor.subclass_by_index(2)
+                if tags is not None and len(tags) > 1 and tags[0].value == "AcDbDimStyleTable":
+                    setattr(self, _fidelity.HEAD, tuple((t.code, t.value) for t in tags[1:]))
         return dxf
 
     def export_dxf(self, tagwriter: AbstractTagWriter) -> None:
@@ -66,6 +73,20 @@ class TableHead(DXFEntity):
             # There is always one exception:
             if self.dxf.name == "DIMSTYLE":
                 tagwriter.write_tag2(const.SUBCLASS_MARKER, "AcDbDimStyleTable")
+                if _fidelity.is_as_read(self):
+                    self._export_head_as_read(tagwriter)
         else:  # DXF R12
             # TABLE does not need a handle at all
             tagwriter.write_tag2(70, self.dxf.count)
+
+    def _export_head_as_read(self, tagwriter: AbstractTagWriter) -> None:
+        """The DIMSTYLE table's own tags as read, while the styles they point
+        to exist. (civil fork)"""
+        tags = getattr(self, _fidelity.HEAD, None)
+        if not tags:
+            return
+        db = _fidelity.doc.entitydb  # type: ignore[union-attr]
+        if not all(value in db for code, value in tags if code == 340):
+            return
+        for code, value in tags:
+            tagwriter.write_tag2(code, value)

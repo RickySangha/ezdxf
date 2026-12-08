@@ -3,6 +3,7 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING, Optional
 from typing_extensions import Self
+from ezdxf import fidelity as _fidelity
 from ezdxf.lldxf import validator
 from ezdxf.lldxf.attributes import (
     DXFAttr,
@@ -134,17 +135,32 @@ class Block(DXFEntity):
                 dxf.name = MODEL_SPACE_R2000
             elif name == PAPER_SPACE_R12_LOWER:
                 dxf.name = PAPER_SPACE_R2000
+        elif _fidelity.AS_READ:
+            # civil fork: what the loader skips, kept to be saved as read
+            _keep_entity_tags(self, processor)
+            tags = processor.subclass_by_index(2)
+            if tags is not None:
+                extra = tuple(
+                    (t.code, t.value) for t in tags if t.code not in _BLOCK_BEGIN_CODES
+                )
+                if extra:
+                    setattr(self, _fidelity.BEGIN_TAGS, extra)
         return dxf
 
     def export_entity(self, tagwriter: AbstractTagWriter) -> None:
         """Export entity specific data as DXF tags."""
         super().export_entity(tagwriter)
+        # civil fork: saved as read, the tags the loader skipped are written back
+        kept = tagwriter.dxfversion >= DXF2000 and _fidelity.is_as_read(self)
 
         if tagwriter.dxfversion > DXF12:
             tagwriter.write_tag2(SUBCLASS_MARKER, acdb_entity.name)
         if self.dxf.hasattr("paperspace"):
             tagwriter.write_tag2(67, 1)
         self.dxf.export_dxf_attribs(tagwriter, "layer")
+        if kept:
+            for code, value in getattr(self, _fidelity.ENTITY_TAGS, None) or ():
+                tagwriter.write_tag2(code, value)
         if tagwriter.dxfversion > DXF12:
             tagwriter.write_tag2(SUBCLASS_MARKER, acdb_block_begin.name)
 
@@ -157,7 +173,14 @@ class Block(DXFEntity):
                 name = PAPER_SPACE_R12
 
         tagwriter.write_tag2(2, name)
-        self.dxf.export_dxf_attribs(tagwriter, ["flags", "base_point"])
+        begin = getattr(self, _fidelity.BEGIN_TAGS, None) if kept else None
+        if begin:
+            self.dxf.export_dxf_attribs(tagwriter, "flags")
+            for code, value in begin:
+                tagwriter.write_tag2(code, value)
+            self.dxf.export_dxf_attribs(tagwriter, "base_point")
+        else:
+            self.dxf.export_dxf_attribs(tagwriter, ["flags", "base_point"])
         tagwriter.write_tag2(3, name)
         self.dxf.export_dxf_attribs(tagwriter, ["xref_path", "description"])
 
@@ -227,6 +250,8 @@ class EndBlk(DXFEntity):
         dxf = super().load_dxf_attribs(processor)
         if processor:
             processor.simple_dxfattribs_loader(dxf, acdb_entity_group_codes)  # type: ignore
+            if _fidelity.AS_READ and not processor.r12:
+                _keep_entity_tags(self, processor)  # civil fork
         return dxf
 
     def export_entity(self, tagwriter: AbstractTagWriter) -> None:
@@ -238,5 +263,26 @@ class EndBlk(DXFEntity):
         if self.dxf.hasattr("paperspace"):
             tagwriter.write_tag2(67, 1)
         self.dxf.export_dxf_attribs(tagwriter, "layer")
+        if tagwriter.dxfversion >= DXF2000 and _fidelity.is_as_read(self):
+            # civil fork: saved as read, the tags the loader skipped
+            for code, value in getattr(self, _fidelity.ENTITY_TAGS, None) or ():
+                tagwriter.write_tag2(code, value)
         if tagwriter.dxfversion > DXF12:
             tagwriter.write_tag2(SUBCLASS_MARKER, acdb_block_end.name)
+
+
+# civil fork: what the loaders skip, kept to be saved as read (ezdxf.fidelity)
+
+#: AcDbBlockBegin codes the loader reads (name, flags, base point, name, xref
+#: path, description)
+_BLOCK_BEGIN_CODES = frozenset((100, 2, 70, 10, 3, 1, 4))
+
+
+def _keep_entity_tags(entity: DXFEntity, processor: SubclassProcessor) -> None:
+    """The AcDbEntity tags past the layer and paperspace (62, 370, 48 ...)."""
+    tags = processor.subclass_by_index(1)
+    if tags is None or len(tags) <= 2:
+        return
+    extra = tuple((t.code, t.value) for t in tags if t.code not in (100, 8, 67))
+    if extra:
+        setattr(entity, _fidelity.ENTITY_TAGS, extra)

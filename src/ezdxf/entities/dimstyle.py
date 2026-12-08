@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Iterable, Optional
 from typing_extensions import Self
 import logging
+from ezdxf import fidelity as _fidelity
 from ezdxf.enums import MTextLineAlignment
 from ezdxf.lldxf.attributes import (
     DXFAttr,
@@ -270,6 +271,9 @@ EXPORT_MAP_R2007 = [
     "dimlwe",
 ]
 
+#: the R2007+ export with DIMPOST/DIMAPOST, for a style saved as read (civil fork)
+EXPORT_MAP_R2007_AS_READ = EXPORT_MAP_R2007[:2] + ["dimpost", "dimapost"] + EXPORT_MAP_R2007[2:]
+
 EXPORT_MAP_R2000 = [
     "name",
     "flags",
@@ -471,6 +475,9 @@ class DimStyle(DXFEntity):
             attribs = EXPORT_MAP_R12
         elif tagwriter.dxfversion < DXF2007:
             attribs = EXPORT_MAP_R2000
+        elif _fidelity.is_as_read(self):
+            # civil fork: saved as read, DIMPOST/DIMAPOST stay (R2000 has them)
+            attribs = EXPORT_MAP_R2007_AS_READ
         else:
             attribs = EXPORT_MAP_R2007
         self.dxf.export_dxf_attribs(tagwriter, attribs)
