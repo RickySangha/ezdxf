@@ -19,6 +19,7 @@ from .font_manager import (
 from .font_synonyms import FONT_SYNONYMS
 from .font_measurements import FontMeasurements
 from .glyphs import GlyphPath, Glyphs
+from . import shapefile
 
 if TYPE_CHECKING:
     from ezdxf.document import Drawing
@@ -185,6 +186,32 @@ def resolve_shx_font_name(font_name: str, order: str) -> str:
     return font_name
 
 
+# How SHX font names resolve (civil fork):
+#   None:  as ezdxf does, by the `order` argument of resolve_font_face()
+#   True:  as AutoCAD does: a known shape file first ("txt" is "txt.shx"), then
+#          SHX_SUBSTITUTE, AutoCAD's FONTALT, if known; else as ezdxf does
+#   False: never a shape file: an SHX name resolves as if none were known
+SHAPE_FILES: Optional[bool] = None
+SHX_SUBSTITUTE: Optional[str] = None
+_reported_shx: set[str] = set()
+
+
+def _resolve_shape_file(font_name: str) -> Optional[FontFace]:
+    name = font_name.strip()
+    stem, ext = os.path.splitext(name)
+    if ext.lower() not in ("", ".shx", ".shp"):
+        return None
+    shx = name if ext else stem + ".shx"
+    if font_manager.has_font(shx):
+        return font_manager.get_font_face(shx)
+    if SHX_SUBSTITUTE and font_manager.has_font(SHX_SUBSTITUTE):
+        return font_manager.get_font_face(SHX_SUBSTITUTE)
+    if shx.lower() not in _reported_shx:
+        _reported_shx.add(shx.lower())
+        logger.info(f"no shape file for {shx}, nor its substitute {SHX_SUBSTITUTE}")
+    return None
+
+
 def resolve_font_face(font_name: str, order="tsl") -> FontFace:
     """Returns the :class:`FontFace` definition for the given font filename
     e.g. "LiberationSans-Regular.ttf".
@@ -207,9 +234,18 @@ def resolve_font_face(font_name: str, order="tsl") -> FontFace:
     """
     if not isinstance(font_name, str):
         raise TypeError("font_name has invalid type")
+    if SHAPE_FILES is True:
+        face = _resolve_shape_file(font_name)
+        if face is not None:
+            return face
+    elif SHAPE_FILES is False:
+        order = order.lower().replace("s", "")
     if is_shx_font_name(font_name):
         font_name = resolve_shx_font_name(font_name, order)
-    return find_font_face(font_name)
+    face = find_font_face(font_name)
+    if SHAPE_FILES is False and face.filename.lower().endswith((".shx", ".shp")):
+        return font_manager.get_font_face(font_manager.fallback_font_name())
+    return face
 
 
 def get_font_measurements(font_name: str, map_shx=True) -> FontMeasurements:
@@ -611,10 +647,13 @@ class ShapeFileFont(_CachedFont):
 
     def create_cache(self, font_name: str) -> Glyphs:
         key = font_name.lower()
-        try:
-            return self._glyph_caches[key]
-        except KeyError:
-            pass
+        cached = self._glyph_caches.get(key)
+        if cached is not None:
+            if isinstance(cached, shapefile.GlyphCache):
+                return cached
+            # glyphs of a stand-in font filed under this name before the
+            # shape file was known: a shape font draws a shape file's (civil fork)
+            del self._glyph_caches[key]
         glyph_cache = font_manager.get_shapefile_glyph_cache(font_name)
         self._glyph_caches[key] = glyph_cache
         return glyph_cache
