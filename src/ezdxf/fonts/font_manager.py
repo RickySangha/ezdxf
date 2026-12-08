@@ -461,6 +461,9 @@ class FontManager:
             elif ext in SUPPORTED_SHAPE_FILES:
                 font_face = get_shape_file_font_face(file)
                 self._font_cache.add_entry(file, font_face)
+        # a family match made before this scan, a miss too, may now resolve
+        # to a font the scan found (civil fork)
+        self._match_cache.clear()
 
     def dumps(self) -> str:
         return self._font_cache.dumps()
