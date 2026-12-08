@@ -104,6 +104,11 @@ class Dictionary(DXFObject):
     DXFTYPE = "DICTIONARY"
     DXFATTRIBS = DXFAttributes(base_class, acdb_dictionary)
 
+    #: civil fork: the entries a copy of a hard-owning dictionary could not
+    #: copy (and so lacks), as ``(key, str(entity))`` pairs, carried on to a
+    #: copy of the copy; empty for a dictionary that is no copy or lost nothing
+    copy_skipped: tuple[tuple[str, str], ...] = ()
+
     def __init__(self) -> None:
         super().__init__()
         self._data: dict[str, Union[str, DXFObject]] = dict()
@@ -118,6 +123,8 @@ class Dictionary(DXFObject):
         if self.dxf.hard_owned:
             # Reactors are removed from the cloned DXF objects.
             data: dict[str, DXFEntity] = dict()
+            # civil fork: the entries a copy of this copy already lacks
+            skipped = list(self.copy_skipped)
             for key, ent in self.items():
                 # ignore strings and None - these entities do not exist
                 # in the entity database
@@ -129,9 +136,12 @@ class Dictionary(DXFObject):
                             logger.warning(
                                 f"copy process ignored {str(ent)} - this may cause problems in AutoCAD"
                             )
+                            skipped.append((key, str(ent)))
                         else:
                             raise
             entity._data = data  # type: ignore
+            if skipped:
+                entity.copy_skipped = tuple(skipped)
         else:
             entity._data = dict(self._data)
 
