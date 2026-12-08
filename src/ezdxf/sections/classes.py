@@ -314,7 +314,9 @@ class ClassesSection:
             self.add_class("SWEPTSURFACE")
             self.add_class("ACDBASSOCSWEPTSURFACEACTIONBODY")
 
-        for dxftype in dxf_types_in_use:
+        # civil fork: a stable order, so the saved CLASS order (and the file's
+        # bytes) don't follow PYTHONHASHSEED; dxf_types_in_use is a set.
+        for dxftype in sorted(dxf_types_in_use):
             self.add_class(dxftype)
 
     def export_dxf(self, tagwriter: AbstractTagWriter) -> None:
