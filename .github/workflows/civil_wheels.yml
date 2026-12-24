@@ -1,6 +1,6 @@
-# The civil fork's release: a tag v1.4.5+civil.N builds the Windows wheels with
-# ezdxf's accelerators, the way ezdxf's own release does, and attaches them to
-# the tag's GitHub release. Nothing is uploaded to PyPI.
+# The civil fork's release: a tag v1.4.5+civil.N builds the Windows and macOS
+# wheels with ezdxf's accelerators, the way ezdxf's own release does, and
+# attaches them to the tag's GitHub release. Nothing is uploaded to PyPI.
 name: civil wheels
 on:
   push:
@@ -9,11 +9,16 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   wheels:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-15 is Apple Silicon
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
     steps:
     - uses: actions/checkout@v5
     - uses: actions/setup-python@v6
@@ -24,16 +29,41 @@ jobs:
       env:
         CIBW_BEFORE_BUILD: "pip install setuptools wheel cython"
         CIBW_ARCHS_WINDOWS: "AMD64"
+        CIBW_ARCHS_MACOS: "arm64"
+        # clang joins a*b+c into one rounding on arm64, which changes last digits:
+        # off, so the accelerators round as they do on Windows
+        CIBW_ENVIRONMENT_MACOS: "MACOSX_DEPLOYMENT_TARGET=11.0 CFLAGS=-ffp-contract=off"
         CIBW_BUILD: cp312-* cp313-* cp314-*
-        # ezdxf's own tests against the built wheel, with what its own CI installs
+        # every C extension is optional in setup.py, so a failed one would only be
+        # missing: import them, then ezdxf's own tests against the built wheel,
+        # with what its own CI installs
         CIBW_TEST_REQUIRES: "pytest Pillow"
-        CIBW_TEST_COMMAND: "pytest -q -x {project}/tests -p no:cacheprovider"
+        CIBW_TEST_COMMAND: >-
+          python {project}/.github/check_acc.py &&
+          pytest -q -x {project}/tests -p no:cacheprovider
+    - uses: actions/upload-artifact@v4
+      with:
+        name: wheels-${{ matrix.os }}
+        path: wheelhouse/*.whl
+        if-no-files-found: error
+
+  # one release, only once every platform's wheels are built and tested
+  release:
+    needs: wheels
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@v5
+    - uses: actions/download-artifact@v5
+      with:
+        pattern: wheels-*
+        path: wheelhouse
+        merge-multiple: true
     - name: SHA-256 of each wheel
-      shell: bash
       run: cd wheelhouse && sha256sum *.whl | tee SHA256SUMS
     - name: Attach to the release
       if: startsWith(github.ref, 'refs/tags/')
-      shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
