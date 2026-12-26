@@ -667,7 +667,7 @@ def _compress(stream: BinaryIO, content: str):
     comp_body = zlib.compress(content.encode())
     adler_chksum = zlib.adler32(comp_body)
     stream.write(b"PIAFILEVERSION_2.0,CTBVER1,compress\r\npmzlibcodec")
-    stream.write(pack("LLL", adler_chksum, len(content), len(comp_body)))
+    stream.write(pack("<LLL", adler_chksum, len(content), len(comp_body)))
     stream.write(comp_body)
 
 

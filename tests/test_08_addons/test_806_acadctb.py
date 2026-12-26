@@ -4,6 +4,8 @@ import pytest
 
 import os
 import math
+import struct
+import zlib
 from ezdxf.addons.acadctb import *
 
 
@@ -454,6 +456,22 @@ def test_parser_ignores_unknown_appendix():
     assert table["7"] == "0.2"
     assert table["10"] == "0.35560000000"
     assert table["11"] == "0.4"
+
+
+@pytest.mark.parametrize("new, ext", [(new_ctb, "ctb"), (new_stb, "stb")])
+def test_a_saved_plot_style_file_can_be_loaded_again(new, ext, tmp_path):
+    # The size of a native "L" is 8 bytes on macOS and Linux, but the file header
+    # has three 4-byte fields on every platform: the content starts at byte 60.
+    filename = tmp_path / f"pens.{ext}"
+    styles = new()
+    styles.description = "round trip"
+    styles.save(filename)
+
+    raw = filename.read_bytes()
+    checksum, _, size = struct.unpack("<LLL", raw[48:60])
+    assert size == len(raw) - 60
+    assert checksum == zlib.adler32(raw[60:])
+    assert load(filename).description == "round trip"
 
 
 if __name__ == "__main__":
